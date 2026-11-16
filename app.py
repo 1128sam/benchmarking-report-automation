@@ -15,17 +15,9 @@ LIGHT_BLUE = RGBColor(0, 160, 223)
 GOLD = RGBColor(255, 192, 0)
 GRAY_TEXT = RGBColor(89, 89, 89)
 
-# Streamlit App Configurations
-st.set_page_config(page_title="Benchmark Report Generator", layout="centered")
-st.title("Benchmark Report Generator")
-st.write("Upload a benchmarking PDF report below to automatically generate your presentation.")
-
-uploaded_file = st.file_uploader("Choose a Benchmarking PDF file", type=["pdf"])
-
-if uploaded_file is not None:
+def extract_pdf_data(uploaded_file):
     filename_lower = uploaded_file.name.lower()
-    
-    # 1. Infer Benefit Type from File Name
+
     if "ltd" in filename_lower:
         benefit_type = "ltd"
     elif "dental" in filename_lower:
@@ -35,9 +27,6 @@ if uploaded_file is not None:
     else:
         benefit_type = "ehc"
 
-    st.info(f"Processing target file as **{benefit_type.upper()}** layout...")
-
-    # 2. Extract Data from PDF Bytes Buffer
     all_pages_data = []
     company_name = "Benchmarking Client"
 
@@ -100,6 +89,35 @@ if uploaded_file is not None:
                     "attribute": attribute,
                     "df": df
                 })
+
+    return all_pages_data, company_name, benefit_type
+
+# Streamlit App Configurations
+st.set_page_config(page_title="Benchmark Report Generator", layout="centered")
+st.title("Benchmark Report Generator")
+st.write("Upload a benchmarking PDF report below to automatically generate your presentation.")
+
+uploaded_files = st.file_uploader(
+    "Choose Benchmarking PDF files",
+    type=["pdf"],
+    accept_multiple_files=True
+)
+
+if uploaded_files:
+    all_pages_data = []
+    company_name = "Benchmarking Client"
+    benefit_type = "ehc"
+    for file_index, uploaded_file in enumerate(uploaded_files):
+        file_pages_data, file_company_name, file_benefit_type = extract_pdf_data(uploaded_file)
+        all_pages_data.extend(file_pages_data)
+        if file_index == 0:
+            company_name = file_company_name
+            benefit_type = file_benefit_type
+
+    if len(uploaded_files) == 1:
+        st.info(f"Processing target file as **{benefit_type.upper()}** layout...")
+    else:
+        st.info(f"Combining {len(uploaded_files)} PDF files into one presentation...")
 
     # 3. Generate Native PPTX File in Memory Buffer
     if all_pages_data:
@@ -196,7 +214,10 @@ if uploaded_file is not None:
         ppt_buffer.seek(0)
 
         current_year = datetime.now().year
-        ppt_filename = f"{company_name} - {benefit_type.upper()} Benchmarking {current_year}.pptx"
+        if len(uploaded_files) == 1:
+            ppt_filename = f"{company_name} - {benefit_type.upper()} Benchmarking {current_year}.pptx"
+        else:
+            ppt_filename = f"{company_name} - Benchmarking {current_year}.pptx"
 
         st.success("Slide generation completed.")
         
@@ -208,4 +229,4 @@ if uploaded_file is not None:
             mime="application/vnd.openxmlformats-officedocument.presentationml.presentation"
         )
     else:
-        st.error("Could not parse data out of this document format structure.")
+        st.error("Could not parse data out of the selected document(s).")
