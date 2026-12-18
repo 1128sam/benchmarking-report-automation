@@ -1,4 +1,7 @@
 streamlit
-pdfplumber
 pandas
+requests
+beautifulsoup4
+lxml
 python-pptx
+pdfplumber

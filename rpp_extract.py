@@ -3,7 +3,8 @@ import re
 import math
 import requests
 import pandas as pd
-from io import StringIO
+import streamlit as st
+from io import StringIO, BytesIO
 from datetime import datetime
 from bs4 import BeautifulSoup
 from pptx import Presentation
@@ -78,6 +79,7 @@ def compute_axis_bounds(series_dict, num_format):
 
     return 0.0, None
 
+@st.cache_data(show_spinner=False)
 
 def scrape_webpage_tables(url):
     """Fetch webpage and parse all HTML tables into chart-ready dictionaries."""
@@ -139,14 +141,16 @@ def scrape_webpage_tables(url):
             "title": caption,
             "categories": categories,
             "series": series_dict,
-            "chart_type": detect_chart_type(categories, series_dict, num_format),
+            "chart_type": chart_type,
             "num_format": num_format,
+            "y_min": y_min,
+            "y_max": y_max,
         })
 
     return page_title, extracted_charts
 
 
-def build_presentation(page_title, charts_data, source_label, output_filename):
+def build_presentation(page_title, charts_data, source_label):
     """Generate native PowerPoint deck and save it to disk."""
     prs = Presentation()
     prs.slide_width = Inches(13.333)
@@ -294,49 +298,59 @@ def build_presentation(page_title, charts_data, source_label, output_filename):
         p_page.font.size = Pt(11)
         p_page.font.color.rgb = DARK_BLUE
 
-    prs.save(output_filename)
+    ppt_buffer = BytesIO()
+    prs.save(ppt_buffer)
+    ppt_buffer.seek(0)
+    return ppt_buffer
 
+st.set_page_config(page_title="Registered Pension Plans (RPP) PresentationGenerator", layout="centered")
+st.title("Registered Pension Plans (RPP) Presentation Generator")
+st.write("Paste the Registered Pension Plans (RPP) URL below to extract tables into PowerPoint slides.")
 
-def main():
-    if len(sys.argv) > 1:
-        url = sys.argv[1].strip()
-    else:
-        url = input("Paste the webpage URL: ").strip()
+url = st.text_input("Webpage URL")
 
-    if not url:
-        print("No URL provided. Exiting.")
-        return
-
-    print(f"Fetching data from: {url} ...")
+if url.strip():
     try:
-        page_title, charts_data = scrape_webpage_tables(url)
+        with st.spinner("Fetching tables from webpage..."):
+            page_title, charts_data = scrape_webpage_tables(url.strip())
+
+        if not charts_data:
+            st.warning("No numeric data tables found on this webpage.")
+        else:
+            st.success(f"Found {len(charts_data)} table(s) on **{page_title}**")
+
+            chart_titles = [f"{i}. {c['title']}" for i, c in enumerate(charts_data, start=1)]
+            selected_titles = st.multiselect(
+                "Choose tables/charts to include:",
+                options=chart_titles,
+                default=chart_titles
+            )
+
+            if st.button("Generate PowerPoint Deck", disabled=not selected_titles):
+                with st.spinner("Building PowerPoint slides..."):
+                    selected_charts = [
+                        c for i, c in enumerate(charts_data, start=1)
+                        if f"{i}. {c['title']}" in selected_titles
+                    ]
+
+                    domain_match = re.search(r"https?://([^/]+)", url.strip())
+                    source_domain = domain_match.group(1) if domain_match else url.strip()
+
+                    year_match = re.search(r"\b(19|20)\d{2}\b", page_title)
+                    report_year = year_match.group(0) if year_match else str(datetime.now().year)
+
+                    safe_title = re.sub(r"[^\w\s-]", "", page_title).strip()
+                    safe_title = re.sub(rf"\s*{report_year}\s*$", "", safe_title)[:45].strip() or "Web_Charts"
+                    output_filename = f"{safe_title} - {report_year}.pptx"
+
+                    ppt_buffer = build_presentation(page_title, selected_charts, source_domain)
+
+                    st.download_button(
+                        label="Download Generated PowerPoint Deck",
+                        data=ppt_buffer,
+                        file_name=output_filename,
+                        mime="application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                    )
+
     except requests.exceptions.RequestException as e:
-        print(f"Error accessing URL: {e}")
-        return
-
-    if not charts_data:
-        print("No numeric data tables found on this webpage.")
-        return
-
-    print(f"Found {len(charts_data)} table(s) on '{page_title}':")
-    for i, c in enumerate(charts_data, start=1):
-        print(f"  {i}. {c['title']}")
-
-    domain_match = re.search(r"https?://([^/]+)", url)
-    source_domain = domain_match.group(1) if domain_match else url
-
-    year_match = re.search(r"\b(19|20)\d{2}\b", page_title)
-    report_year = year_match.group(0) if year_match else str(datetime.now().year)
-
-    safe_title = re.sub(r"[^\w\s-]", "", page_title).strip()
-    # Remove trailing year from title if already present so we don't duplicate it
-    safe_title = re.sub(rf"\s*{report_year}\s*$", "", safe_title)[:45].strip() or "Web_Charts"
-    output_filename = f"{safe_title} - {report_year}.pptx"
-
-
-    build_presentation(page_title, charts_data, source_domain, output_filename)
-    print(f"\nSuccess! Saved PowerPoint deck to: {output_filename}")
-
-
-if __name__ == "__main__":
-    main()
+        st.error(f"Error accessing URL: {e}")
