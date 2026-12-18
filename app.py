@@ -5,16 +5,189 @@ import re
 import hashlib
 from datetime import datetime
 from io import BytesIO
+from pathlib import Path
 from pptx import Presentation
 from pptx.chart.data import CategoryChartData
 from pptx.enum.chart import XL_CHART_TYPE, XL_TICK_LABEL_POSITION
 from pptx.util import Inches, Pt
 from pptx.dml.color import RGBColor
+from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
+from pptx.oxml.xmlchemy import OxmlElement
 
 DARK_BLUE = RGBColor(22, 62, 100)
 LIGHT_BLUE = RGBColor(0, 160, 223)
 GOLD = RGBColor(255, 192, 0)
 GRAY_TEXT = RGBColor(89, 89, 89)
+DARK_TEXT = RGBColor(38, 38, 38)
+WHITE = RGBColor(255, 255, 255)
+BORDER_GRAY = "8C8C8C"
+LOGO_PATH = Path(__file__).resolve().parent / "assets" / "prl_logo.png"
+
+def add_slide_logo(slide):
+    """Place the PRL logo in the bottom-right corner of a slide."""
+    slide.shapes.add_picture(
+        str(LOGO_PATH),
+        Inches(12.4),
+        Inches(6.55),
+        width=Inches(0.7),
+        height=Inches(0.7)
+    )
+
+def set_cell_borders(cell, top=None, bottom=None, left=None, right=None):
+    """Apply visible borders to a python-pptx table cell."""
+    tcPr = cell._tc.get_or_add_tcPr()
+    for side, color in [('lnT', top), ('lnB', bottom), ('lnL', left), ('lnR', right)]:
+        existing = tcPr.find(f'{{http://openxmlformats.org}}{side}')
+        if existing is not None:
+            tcPr.remove(existing)
+        ln = OxmlElement(f'a:{side}')
+        ln.set('w', '15875')
+        ln.set('cap', 'flat')
+        ln.set('cmpd', 'sng')
+        ln.set('algn', 'ctr')
+        if color:
+            solidFill = OxmlElement('a:solidFill')
+            srgbClr = OxmlElement('a:srgbClr')
+            srgbClr.set('val', color)
+            solidFill.append(srgbClr)
+            ln.append(solidFill)
+        else:
+            noFill = OxmlElement('a:noFill')
+            ln.append(noFill)
+        tcPr.append(ln)
+
+def create_summary_slide(prs, company_name):
+    """Create the Benchmarking Summary slide as Slide 1."""
+    blank_layout = prs.slide_layouts[6]
+    slide = prs.slides.add_slide(blank_layout)
+
+    # Main Title
+    title_box = slide.shapes.add_textbox(Inches(0.72), Inches(0.45), Inches(11.5), Inches(0.8))
+    tf_title = title_box.text_frame
+    tf_title.word_wrap = True
+    p_title = tf_title.paragraphs[0]
+    p_title.text = "Benchmarking Summary"
+    p_title.font.name = "Calibri"
+    p_title.font.size = Pt(40)
+    p_title.font.bold = True
+    p_title.font.color.rgb = DARK_BLUE
+
+    # Subtitle
+    sub_box = slide.shapes.add_textbox(Inches(0.72), Inches(1.35), Inches(11.5), Inches(0.45))
+    tf_sub = sub_box.text_frame
+    tf_sub.word_wrap = True
+    p_sub = tf_sub.paragraphs[0]
+    p_sub.text = f"Where {company_name} sits against similar employers"
+    p_sub.font.name = "Calibri"
+    p_sub.font.size = Pt(18)
+    p_sub.font.color.rgb = LIGHT_BLUE
+
+    # Table Data
+    headers = [
+        "Benefit",
+        company_name,
+        "Most Common Among Peers",
+        f"{company_name} vs. Market"
+    ]
+    benefits = [
+        "Health & dental waiting period",
+        "LTD waiting period",
+        "Hearing aids",
+        "Deductibles (health & dental)",
+        "Drug & basic dental coinsurance",
+        "Paramedical maximum",
+        "LTD design",
+        "Basic dental annual maximum",
+        "Major dental",
+        "Vision",
+        "Medical services & out-of-province coinsurance",
+    ]
+
+    rows_count = len(benefits) + 1
+    cols_count = 4
+    table_shape = slide.shapes.add_table(
+        rows_count, cols_count, Inches(0.72), Inches(2.05), Inches(11.9), Inches(4.3)
+    )
+    table = table_shape.table
+
+    # Column widths
+    col_widths = [Inches(3.75), Inches(2.8), Inches(3.5), Inches(1.85)]
+    for idx, width in enumerate(col_widths):
+        table.columns[idx].width = width
+
+    # Header Row (Row 0)
+    table.rows[0].height = Inches(0.42)
+    for col_idx, text in enumerate(headers):
+        cell = table.cell(0, col_idx)
+        cell.fill.solid()
+        cell.fill.fore_color.rgb = DARK_BLUE
+        cell.vertical_anchor = MSO_ANCHOR.MIDDLE
+        cell.margin_left = Inches(0.1)
+        cell.margin_right = Inches(0.1)
+        cell.margin_top = Inches(0.04)
+        cell.margin_bottom = Inches(0.04)
+
+        p = cell.text_frame.paragraphs[0]
+        p.text = text
+        p.font.name = "Calibri"
+        p.font.size = Pt(11)
+        p.font.bold = True
+        p.font.color.rgb = WHITE
+        p.alignment = PP_ALIGN.CENTER if col_idx == 3 else PP_ALIGN.LEFT
+
+        set_cell_borders(
+            cell,
+            top="163E64",
+            bottom=BORDER_GRAY,
+            left=BORDER_GRAY if col_idx > 0 else "163E64",
+            right="163E64" if col_idx == 3 else BORDER_GRAY
+        )
+
+    # Data Rows
+    for row_idx, benefit_name in enumerate(benefits, start=1):
+        table.rows[row_idx].height = Inches(0.35)
+        for col_idx in range(cols_count):
+            cell = table.cell(row_idx, col_idx)
+            cell.fill.solid()
+            cell.fill.fore_color.rgb = WHITE
+            cell.vertical_anchor = MSO_ANCHOR.MIDDLE
+            cell.margin_left = Inches(0.1)
+            cell.margin_right = Inches(0.1)
+            cell.margin_top = Inches(0.02)
+            cell.margin_bottom = Inches(0.02)
+
+            p = cell.text_frame.paragraphs[0]
+            p.text = benefit_name if col_idx == 0 else ""
+            p.font.name = "Calibri"
+            p.font.size = Pt(11)
+            p.font.bold = (col_idx == 0)
+            p.font.color.rgb = DARK_TEXT
+            p.alignment = PP_ALIGN.CENTER if col_idx == 3 else PP_ALIGN.LEFT
+
+            set_cell_borders(
+                cell,
+                top=BORDER_GRAY,
+                bottom=BORDER_GRAY,
+                left=BORDER_GRAY,
+                right=BORDER_GRAY
+            )
+
+    # Footer Source
+    footer_box = slide.shapes.add_textbox(Inches(0.72), Inches(6.85), Inches(6.0), Inches(0.4))
+    p_foot = footer_box.text_frame.paragraphs[0]
+    p_foot.text = "Source: Sun Life Plan InSite Benchmarking, August 2026"
+    p_foot.font.name = "Calibri"
+    p_foot.font.size = Pt(12)
+    p_foot.font.bold = True
+    p_foot.font.color.rgb = DARK_BLUE
+
+    # Page Number (1)
+    page_box = slide.shapes.add_textbox(Inches(6.4), Inches(6.85), Inches(0.6), Inches(0.4))
+    p_page = page_box.text_frame.paragraphs[0]
+    p_page.text = "1"
+    p_page.font.name = "Calibri"
+    p_page.font.size = Pt(11)
+    p_page.font.color.rgb = DARK_BLUE
 
 def normalize_extracted_text(text):
     """
@@ -231,6 +404,8 @@ if uploaded_files:
                 prs.slide_height = Inches(7.5)
                 blank_layout = prs.slide_layouts[6]
 
+                create_summary_slide(prs, company_name)
+
                 for page_data in selected_pages:
                     df = page_data["df"]
                     expense_type = page_data["expense_type"]
@@ -316,6 +491,9 @@ if uploaded_files:
                     page_box.text_frame.paragraphs[0].text = str(slide_idx)
                     page_box.text_frame.paragraphs[0].font.size = Pt(11)
                     page_box.text_frame.paragraphs[0].font.color.rgb = DARK_BLUE
+
+                for slide in prs.slides:
+                    add_slide_logo(slide)
 
                 # Save active presentation out to bytes stream
                 ppt_buffer = BytesIO()
